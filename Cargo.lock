@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "cooklang-import"
-version = "0.13.5"
+version = "0.13.6"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
