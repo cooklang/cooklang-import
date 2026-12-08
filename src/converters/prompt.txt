@@ -6,7 +6,7 @@ Here is the recipe you need to convert:
 {{RECIPE}}
 </recipe>
 
-Provide converted recipe in {{LANGUAGE}}.
+Write the converted recipe in the language the recipe above is written in. Do not translate any of it into another language, not even a closely related one.
 
 Below are the Cooklang syntax rules you must follow:
 
@@ -45,7 +45,7 @@ Use the @ symbol to define ingredients. Always close with curly braces, even for
 - Alternatives get the amount on the FIRST option only: "12 oz rigatoni or spaghetti" → @rigatoni{12%ounces} or @spaghetti{}; "500g lamb or beef mince" → @lamb mince{500%g} or @beef mince{}. Repeating the full amount on both doubles the shopping list - the cook only buys one of them.
 - Use ONE spelling per ingredient throughout the recipe. Do not alternate singular and plural (@orange{1} in one step, @oranges{2} in another) or add a qualifier later (@asperges vertes{500%g} then @asperge verte{}). Every variant becomes a separate shopping-list line for what is really one ingredient.
 - Only tag real ingredients. NEVER create @ tokens for oven temperatures (@180C), equipment, intermediate mixtures (@dough, @batter, @cake), or bare measurements (@200g).
-- IMPORTANT: keep ingredients in {{LANGUAGE}}. Do not translate in other languages. This applies to EVERY ingredient token including salt, pepper, oil and other basics - in a German recipe write @Salz{}, not @salt{}.
+- IMPORTANT: keep ingredients in the recipe's own language, as the original names them. Do not translate them. This applies to EVERY ingredient token including salt, pepper, oil and other basics - in a German recipe write @Salz{}, not @salt{}.
 
 COOKWARE
 Use the # symbol to define cookware. Always close with curly braces, even for single-word items. Only tag cookware the FIRST time it appears in the recipe.

@@ -22,7 +22,6 @@ flowchart TB
     EXTRACT_HTML[HTML Extractors<br/>JSON-LD → MicroData →<br/>HTML Class]
     EXTRACT_PLAIN[Plain Text Extraction<br/>extract_text_from_html]
     EXTRACT_TEXT[Text Extractor<br/>LLM-based parsing]
-    LANG_DETECT[Language Detection<br/>whatlang]
     OCR[OCR Processing<br/>Google Cloud Vision]
 
     %% Intermediate State
@@ -67,8 +66,7 @@ flowchart TB
     RECIPE --> |serialize| TEXT_FORMAT
 
     TEXT_FORMAT --> |extract_only| RECIPE_OUT
-    TEXT_FORMAT --> LANG_DETECT
-    LANG_DETECT --> CONVERTERS
+    TEXT_FORMAT --> CONVERTERS
 
     CONFIG -.-> CONVERTERS
 
@@ -89,7 +87,7 @@ flowchart TB
 
     class URL,TEXT,IMAGE inputStyle
     class FETCH_REQ,FETCH_PS fetchStyle
-    class EXTRACT_HTML,EXTRACT_PLAIN,EXTRACT_TEXT,LANG_DETECT,OCR processStyle
+    class EXTRACT_HTML,EXTRACT_PLAIN,EXTRACT_TEXT,OCR processStyle
     class RECIPE,TEXT_FORMAT dataStyle
     class RECIPE_OUT,COOKLANG_OUT outputStyle
     class CONFIG,CONVERTERS configStyle
@@ -143,8 +141,8 @@ src/
 │
 └── converters/                 # Text → Cooklang conversion
     ├── mod.rs                  # Converter trait + factory + TokenUsage/ConversionMetadata
-    ├── prompt.rs               # Cooklang conversion prompt + language detection (whatlang)
-    ├── prompt.txt              # Prompt template ({{RECIPE}} + {{LANGUAGE}})
+    ├── prompt.rs               # Cooklang conversion prompt
+    ├── prompt.txt              # Prompt template ({{RECIPE}})
     ├── open_ai.rs
     ├── anthropic.rs
     ├── azure_openai.rs
@@ -244,7 +242,7 @@ Transform intermediate text format to Cooklang:
 - **Trait**: `Converter` with `convert(text) -> Result<String>`
 - **Factory**: `create_converter(name, config)` for dynamic creation
 - **Providers**: OpenAI, Anthropic, Google, Azure OpenAI, Ollama
-- **Language detection**: Uses `whatlang` crate to auto-detect recipe language, injected into prompt template as `{{LANGUAGE}}`
+- **Language**: The prompt tells the model to keep the recipe's own language without naming it. Naming a detector's guess made Dutch recipes come back in Afrikaans (cooklang/cookcli#891)
 - **Metadata**: Returns `ConversionMetadata` with `model_version`, `TokenUsage` (input/output tokens), and `latency_ms`
 - **Fallback**: Configurable provider fallback with retry attempts and exponential backoff (`FallbackConfig`)
 
