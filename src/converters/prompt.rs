@@ -1,5 +1,3 @@
-use whatlang::detect;
-
 /// The system prompt template used for converting recipes to Cooklang format.
 ///
 /// This prompt instructs the AI model on how to properly format recipes
@@ -9,23 +7,17 @@ use whatlang::detect;
 /// `include_str!` macro, making it easy to edit without dealing with
 /// Rust string syntax.
 ///
-/// Contains `{{RECIPE}}` and `{{LANGUAGE}}` placeholders that should be replaced
-/// with the actual recipe content and detected language using the `inject_recipe` function.
+/// Contains a `{{RECIPE}}` placeholder that should be replaced with the actual
+/// recipe content using the `inject_recipe` function.
+///
+/// The prompt tells the model to keep the recipe's own language without naming
+/// it. A detector's guess used to be named here, and whatlang reads many Dutch
+/// recipes as Afrikaans, so the model translated them (cooklang/cookcli#891).
 pub const COOKLANG_CONVERTER_PROMPT: &str = include_str!("prompt.txt");
 
-/// Detects the language of the given text and returns a human-readable language name.
-fn detect_language(text: &str) -> String {
-    detect(text)
-        .map(|info| info.lang().eng_name().to_string())
-        .unwrap_or_else(|| "the original language".to_string())
-}
-
-/// Injects the recipe content and detected language into the prompt template.
+/// Injects the recipe content into the prompt template.
 pub fn inject_recipe(recipe_content: &str) -> String {
-    let language = detect_language(recipe_content);
-    COOKLANG_CONVERTER_PROMPT
-        .replace("{{RECIPE}}", recipe_content)
-        .replace("{{LANGUAGE}}", &language)
+    COOKLANG_CONVERTER_PROMPT.replace("{{RECIPE}}", recipe_content)
 }
 
 /// The user prompt fine-tuned converter models were trained with
@@ -85,5 +77,26 @@ mod tests {
         assert!(COOKLANG_CONVERTER_PROMPT.contains("@salt"));
         assert!(COOKLANG_CONVERTER_PROMPT.contains("@potato{2}"));
         assert!(COOKLANG_CONVERTER_PROMPT.contains("#pot"));
+    }
+
+    /// cooklang/cookcli#891: a Dutch recipe came back in Afrikaans. whatlang
+    /// labels 12-17% of Dutch recipes Afrikaans, some of them "reliably", and
+    /// the prompt used to name that language, so the model translated. The
+    /// prompt must not name a guessed language for the model to follow.
+    #[test]
+    fn test_dutch_recipe_prompt_names_no_language() {
+        // whatlang calls this excerpt of the reporter's recipe Afrikaans with
+        // is_reliable() true (confidence 0.91), so gating on reliability is no fix.
+        let dutch = "Was de citroen, rasp de schil en pers het sap uit. Pel de ui en \
+            knoflook en snijd klein. Was de spinazie, courgette en basilicum. Snijd de \
+            courgette in de lengte in dunne plakken. Bak de ui en knoflook kort in de \
+            olie. Voeg de tuinbonen, doperwten en spinazie toe en verwarm totdat de \
+            spinazie is geslonken.";
+        let p = inject_recipe(dutch);
+        assert!(p.contains(dutch));
+        assert!(!p.contains("Afrikaans"));
+        assert!(!p.contains("{{LANGUAGE}}"));
+        assert!(p.contains("the language the recipe above is written in"));
+        assert!(p.contains("keep ingredients in the recipe's own language"));
     }
 }
