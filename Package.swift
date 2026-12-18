@@ -29,8 +29,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "CooklangImportFFI",
-            url: "https://github.com/cooklang/cooklang-import/releases/download/v0.13.6/CooklangImportFFI.xcframework.zip",
-            checksum: "9c99b8dae8f041781187376059f391413298e74d34ee0186761a6474682e5119"
+            url: "https://github.com/cooklang/cooklang-import/releases/download/v0.13.7/CooklangImportFFI.xcframework.zip",
+            checksum: "a13b7b95f7a8aecc370878c241b1a9ada6455f552fe578babbe0801a42455840"
         ),
         .target(
             name: "CooklangImportExtract",
@@ -39,8 +39,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "CooklangImportExtractFFI",
-            url: "https://github.com/cooklang/cooklang-import/releases/download/v0.13.6/CooklangImportExtractFFI.xcframework.zip",
-            checksum: "f35718ae5b2147f3434238bde2e5e3e8dae66f3d00b05bf181dd0e638d6eb2cf"
+            url: "https://github.com/cooklang/cooklang-import/releases/download/v0.13.7/CooklangImportExtractFFI.xcframework.zip",
+            checksum: "bc33e3a65d07b302d6da57aa83c48f3a23e26000ece7d27e78fb1e2dbea803a0"
         ),
     ]
 )
