@@ -68,7 +68,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = { version = "2.0", optional = true }
 # Only enable required tokio features - saves ~100KB
-tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "fs"], optional = true }
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "fs", "net"], optional = true }
 uniffi = { version = "0.28", optional = true }
 serde_yaml = "0.9"
 wasm-bindgen = { version = "0.2", optional = true }

@@ -1,7 +1,9 @@
 mod page_scriber;
+pub(crate) mod public_web;
 mod request;
 
 pub use page_scriber::PageScriberFetcher;
+pub use public_web::NOT_PUBLIC;
 pub use request::RequestFetcher;
 
 /// Check if a URL's domain matches any domain in the list (suffix-matched).

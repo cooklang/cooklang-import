@@ -1,5 +1,7 @@
 use super::RecipeComponents;
-use crate::url_to_text::fetchers::{DynFetcher, Fetcher, PageScriberFetcher, RequestFetcher};
+use crate::url_to_text::fetchers::{
+    DynFetcher, Fetcher, PageScriberFetcher, RequestFetcher, NOT_PUBLIC,
+};
 use crate::url_to_text::html::extractors::extract_recipe;
 use crate::url_to_text::text::{TextExtractor, NO_RECIPE, PAGE_NOT_FOUND};
 use log::debug;
@@ -24,9 +26,19 @@ pub async fn process(url: &str) -> Result<RecipeComponents, Box<dyn Error + Send
         Box::new(RequestFetcher::new(Some(Duration::from_secs(30)))),
         Box::new(PageScriberFetcher::from_env()),
     ];
-    let mut components = fetch_and_extract_with(url, fetchers).await?;
-    super::title::ensure_title(&mut components).await;
-    Ok(components)
+    process_with(url, fetchers).await
+}
+
+/// [`process`] for a URL that may only lead to the public internet.
+///
+/// The page scriber is a service of its own and has to check the addresses it
+/// opens itself.
+pub async fn process_public(url: &str) -> Result<RecipeComponents, Box<dyn Error + Send + Sync>> {
+    let fetchers: Vec<DynFetcher> = vec![
+        Box::new(RequestFetcher::public_web(Some(Duration::from_secs(30)))),
+        Box::new(PageScriberFetcher::from_env()),
+    ];
+    process_with(url, fetchers).await
 }
 
 pub async fn process_with(
@@ -213,7 +225,8 @@ fn post_error(e: Box<dyn Error + Send + Sync>) -> Box<dyn Error + Send + Sync> {
 
 /// An error no other fetcher can change.
 fn is_final(e: &(dyn Error + Send + Sync)) -> bool {
-    e.to_string() == NO_RECIPE_IN_POST
+    let e = e.to_string();
+    e == NO_RECIPE_IN_POST || e == NOT_PUBLIC
 }
 
 /// Whether `html` is a social post's text as the page scriber wraps it:
@@ -393,6 +406,27 @@ mod tests {
             ],
             &["special", "special-2", "page_scriber", "request"],
         );
+    }
+
+    #[tokio::test]
+    async fn test_an_address_that_is_not_public_is_not_tried_again() {
+        // The mock fetcher panics when it is asked to fetch.
+        let fallback = MockFetcher {
+            name: "fallback".to_string(),
+            available: true,
+            fallback: true,
+            domains: vec![],
+        };
+        let fetchers: Vec<DynFetcher> = vec![
+            Box::new(RequestFetcher::public_web(None)),
+            Box::new(fallback),
+        ];
+
+        let err = fetch_and_extract_with("http://127.0.0.1:9/", fetchers)
+            .await
+            .unwrap_err();
+
+        assert_eq!(err.to_string(), NOT_PUBLIC);
     }
 
     // --- Regression: LLM fallback input hygiene (production failures 2026-08-17..24) ---
