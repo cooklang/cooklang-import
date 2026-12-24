@@ -149,6 +149,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Importing links in a server
+
+A server that imports links its users send should not fetch from its own network
+for them. `public_url_to_recipe` works like `url_to_recipe`, but only connects to
+addresses on the public internet, also after a redirect:
+
+```rust
+use cooklang_import::public_url_to_recipe;
+
+let recipe = public_url_to_recipe("https://example.com/recipe").await?;
+```
+
+A page scriber, if one is configured, fetches pages by itself and has to check
+the addresses it opens.
+
 ## Available Providers
 
 - `LlmProvider::OpenAI` - OpenAI GPT models (default if no config)

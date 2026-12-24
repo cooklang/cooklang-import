@@ -26,7 +26,9 @@ pub use uniffi_bindings::*;
 
 // Public API re-exports
 #[cfg(feature = "native")]
-pub use api::{image_to_recipe, text_to_cooklang, text_to_recipe, url_to_recipe};
+pub use api::{
+    image_to_recipe, public_url_to_recipe, text_to_cooklang, text_to_recipe, url_to_recipe,
+};
 #[cfg(feature = "native")]
 pub use config::AiConfig;
 #[cfg(feature = "native")]

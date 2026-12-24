@@ -1,6 +1,7 @@
+use super::public_web::{self, AddressRule, NotPublic};
 use super::Fetcher;
 use async_trait::async_trait;
-use reqwest::Client;
+use reqwest::{Client, ClientBuilder, Url};
 use std::error::Error;
 use std::time::Duration;
 
@@ -81,6 +82,8 @@ fn browser_headers() -> reqwest::header::HeaderMap {
 
 pub struct RequestFetcher {
     client: Client,
+    /// The addresses it may connect to, or `None` for any.
+    allowed: Option<AddressRule>,
 }
 
 impl Default for RequestFetcher {
@@ -91,22 +94,53 @@ impl Default for RequestFetcher {
 
 impl RequestFetcher {
     pub fn new(timeout: Option<Duration>) -> Self {
-        let timeout = timeout.unwrap_or(Duration::from_secs(30));
-        let client = Client::builder()
-            .timeout(timeout)
-            .user_agent(USER_AGENT)
-            .default_headers(browser_headers())
-            .build()
-            .expect("Failed to create HTTP client");
-
-        Self { client }
+        Self {
+            client: build(client_builder(timeout)),
+            allowed: None,
+        }
     }
+
+    /// A fetcher that only connects to addresses on the public internet, also
+    /// after a redirect. Anything else fails with
+    /// [`NOT_PUBLIC`](super::NOT_PUBLIC). It does not use a system proxy.
+    pub fn public_web(timeout: Option<Duration>) -> Self {
+        Self::restricted_to(public_web::is_public, timeout)
+    }
+
+    fn restricted_to(allowed: AddressRule, timeout: Option<Duration>) -> Self {
+        Self {
+            client: build(public_web::restrict(client_builder(timeout), allowed)),
+            allowed: Some(allowed),
+        }
+    }
+}
+
+fn client_builder(timeout: Option<Duration>) -> ClientBuilder {
+    Client::builder()
+        .timeout(timeout.unwrap_or(Duration::from_secs(30)))
+        .user_agent(USER_AGENT)
+        .default_headers(browser_headers())
+}
+
+fn build(builder: ClientBuilder) -> Client {
+    builder.build().expect("Failed to create HTTP client")
 }
 
 #[async_trait]
 impl Fetcher for RequestFetcher {
     async fn fetch(&self, url: &str) -> Result<String, Box<dyn Error + Send + Sync>> {
-        let response = self.client.get(url).send().await?;
+        if let Some(allowed) = self.allowed {
+            if !public_web::url_allowed(&Url::parse(url)?, allowed) {
+                return Err(NotPublic.into());
+            }
+        }
+        let response = self.client.get(url).send().await.map_err(|e| {
+            if public_web::is_not_public(&e) {
+                Box::<dyn Error + Send + Sync>::from(NotPublic)
+            } else {
+                e.into()
+            }
+        })?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!(
@@ -332,6 +366,76 @@ mod tests {
 
         assert!(html.contains("Garlic Naan"), "not decompressed: {html:?}");
         assert!(html.contains("500 g flour"), "not decompressed: {html:?}");
+    }
+
+    /// Lets the mock server through and nothing else that is local.
+    fn mock_server_only(address: std::net::IpAddr) -> bool {
+        address == std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+    }
+
+    #[tokio::test]
+    async fn test_public_web_refuses_local_addresses() {
+        let fetcher = RequestFetcher::public_web(None);
+        for url in [
+            "http://127.0.0.1:9/",
+            "http://2130706433:9/",
+            "http://[::1]:9/",
+            "http://[::ffff:127.0.0.1]:9/",
+            "http://localhost:9/",
+            "file:///etc/hosts",
+        ] {
+            let err = fetcher.fetch(url).await.unwrap_err().to_string();
+            assert_eq!(err, crate::url_to_text::fetchers::NOT_PUBLIC, "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_public_web_checks_redirects() {
+        let mut server = mockito::Server::new_async().await;
+        let fetcher = RequestFetcher::restricted_to(mock_server_only, None);
+        let page = format!("{}/page", server.url());
+
+        for target in ["http://10.0.0.5/", "http://[::1]:9/", "file:///etc/hosts"] {
+            server
+                .mock("GET", "/page")
+                .with_status(302)
+                .with_header("location", target)
+                .create_async()
+                .await;
+            assert!(fetcher.fetch(&page).await.is_err(), "{target}");
+        }
+
+        server
+            .mock("GET", "/page")
+            .with_status(302)
+            .with_header("location", "/moved")
+            .create_async()
+            .await;
+        server
+            .mock("GET", "/moved")
+            .with_body("Soup")
+            .create_async()
+            .await;
+        assert_eq!(fetcher.fetch(&page).await.unwrap(), "Soup");
+    }
+
+    #[tokio::test]
+    async fn test_public_web_checks_what_a_name_resolves_to() {
+        let mut server = mockito::Server::new_async().await;
+        let mock = server
+            .mock("GET", "/")
+            .with_body("Soup")
+            .expect(1)
+            .create_async()
+            .await;
+        let url = format!("http://localhost:{}/", server.socket_address().port());
+
+        let allowed = RequestFetcher::restricted_to(mock_server_only, None);
+        assert_eq!(allowed.fetch(&url).await.unwrap(), "Soup");
+        let refused = RequestFetcher::restricted_to(|_| false, None);
+        assert!(refused.fetch(&url).await.is_err());
+
+        mock.assert_async().await;
     }
 
     #[tokio::test]

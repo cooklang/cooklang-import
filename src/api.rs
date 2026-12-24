@@ -34,6 +34,17 @@ pub async fn url_to_recipe(url: &str) -> Result<RecipeComponents, ImportError> {
         .map_err(|e| ImportError::ExtractionError(e.to_string()))
 }
 
+/// [`url_to_recipe`] for a server that imports links its users send.
+///
+/// Only connects to addresses on the public internet, also after a redirect, so
+/// a link cannot be used to read from the server's own network. A page scriber,
+/// if one is configured, has to check the addresses it opens itself.
+pub async fn public_url_to_recipe(url: &str) -> Result<RecipeComponents, ImportError> {
+    pipelines::url::process_public(url)
+        .await
+        .map_err(|e| ImportError::ExtractionError(e.to_string()))
+}
+
 /// Extract recipe components from images.
 ///
 /// Returns `RecipeComponents` with text extracted via OCR.
