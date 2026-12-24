@@ -78,15 +78,34 @@ pub fn servings_entries(raw: &str) -> Vec<(String, String)> {
     entries
 }
 
+/// Nested metadata, such as nutrition facts, is a few hundred bytes.
+const MAX_NESTED_YAML_BYTES: usize = 16 * 1024;
+
+/// Whether `yaml` may use an alias (`*name`) for an anchor (`&name`) in it. The
+/// values come from web pages, where the two are only ever ordinary text.
+fn has_yaml_alias(yaml: &str) -> bool {
+    let names = |mark: char| {
+        yaml.split(mark).skip(1).filter_map(|rest| {
+            let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+            let end = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
+            (end > 0).then(|| &rest[..end])
+        })
+    };
+    let anchors: std::collections::HashSet<&str> = names('&').collect();
+    !anchors.is_empty() && names('*').any(|name| anchors.contains(name))
+}
+
 /// Build a YAML metadata string from a Recipe's fields.
 /// Handles nested values (e.g. nutrition) by parsing pre-formatted YAML blocks.
+/// A block with aliases, or far larger than a real one, is kept as plain text.
 pub fn metadata_to_yaml(entries: &[(String, String)]) -> String {
     use serde_yaml::Value;
 
     let mut mapping = serde_yaml::Mapping::new();
 
     for (key, value) in entries {
-        if value.starts_with('\n') {
+        if value.starts_with('\n') && value.len() <= MAX_NESTED_YAML_BYTES && !has_yaml_alias(value)
+        {
             // Pre-formatted nested YAML (e.g. nutrition) — parse as nested mapping
             let yaml_str = format!("{}:{}", key, value);
             if let Ok(parsed) = serde_yaml::from_str::<serde_yaml::Mapping>(&yaml_str) {
@@ -226,6 +245,28 @@ mod tests {
         assert!(yaml.contains("fat: 18 grams fat"));
         // Should NOT be quoted as a single string
         assert!(!yaml.contains("\""));
+    }
+
+    #[test]
+    fn test_metadata_to_yaml_nested_keeps_aliases_as_text() {
+        let value = "\n  calories: &a [1, 2]\n  fat: [*a, *a]";
+        let yaml = metadata_to_yaml(&[("nutrition".to_string(), value.to_string())]);
+        let read: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(read["nutrition"].as_str(), Some(value));
+
+        let yaml = metadata_to_yaml(&[(
+            "nutrition".to_string(),
+            "\n  serving size: 1 cup (mac & cheese*)".to_string(),
+        )]);
+        assert!(yaml.contains("serving size: 1 cup (mac & cheese*)"));
+    }
+
+    #[test]
+    fn test_metadata_to_yaml_keeps_huge_nested_values_as_text() {
+        let value = format!("\n  calories: {}", "[".repeat(MAX_NESTED_YAML_BYTES));
+        let yaml = metadata_to_yaml(&[("nutrition".to_string(), value.clone())]);
+        let read: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+        assert_eq!(read["nutrition"].as_str(), Some(value.as_str()));
     }
 
     #[test]
