@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use log::debug;
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
 use std::error::Error;
 // Note: Path and fs imports commented out as the functions using them are currently unused
@@ -71,32 +71,9 @@ async fn call_google_vision(base64_image: &str) -> Result<String, Box<dyn Error 
     let api_key = std::env::var("GOOGLE_API_KEY")
         .map_err(|_| "GOOGLE_API_KEY environment variable not set")?;
 
-    // Create request to Google Vision API
-    let client = Client::new();
-    let url = format!(
-        "https://vision.googleapis.com/v1/images:annotate?key={}",
-        api_key
-    );
-
-    let request_body = json!({
-        "requests": [{
-            "image": {
-                "content": base64_image
-            },
-            "features": [{
-                "type": "TEXT_DETECTION"
-            }]
-        }]
-    });
-
     debug!("Sending OCR request to Google Vision API");
 
-    let response = client
-        .post(&url)
-        .header("Accept-Encoding", "identity")
-        .json(&request_body)
-        .send()
-        .await?;
+    let response = vision_request(&api_key, base64_image).send().await?;
 
     // Check for HTTP errors
     if !response.status().is_success() {
@@ -122,6 +99,24 @@ async fn call_google_vision(base64_image: &str) -> Result<String, Box<dyn Error 
     debug!("Extracted text from image: {} characters", text.len());
 
     Ok(text)
+}
+
+/// The key goes in a header: errors of the HTTP client print the address.
+fn vision_request(api_key: &str, base64_image: &str) -> RequestBuilder {
+    Client::new()
+        .post("https://vision.googleapis.com/v1/images:annotate")
+        .header("x-goog-api-key", api_key)
+        .header("Accept-Encoding", "identity")
+        .json(&json!({
+            "requests": [{
+                "image": {
+                    "content": base64_image
+                },
+                "features": [{
+                    "type": "TEXT_DETECTION"
+                }]
+            }]
+        }))
 }
 
 // Note: These functions are currently unused but may be needed for future direct OCR support
@@ -178,6 +173,13 @@ mod tests {
         let data = b"test data";
         let encoded = STANDARD.encode(data);
         assert!(!encoded.is_empty());
+    }
+
+    #[test]
+    fn the_key_is_not_in_the_address() {
+        let request = vision_request("test-key", "aW1hZ2U=").build().unwrap();
+        assert!(!request.url().as_str().contains("test-key"));
+        assert_eq!(request.headers()["x-goog-api-key"], "test-key");
     }
 
     #[tokio::test]
