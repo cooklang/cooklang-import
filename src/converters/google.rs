@@ -2,7 +2,7 @@ use super::{inject_recipe, ConversionMetadata, ConversionResult, Converter, Toke
 use crate::config::ProviderConfig;
 use async_trait::async_trait;
 use log::debug;
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use serde_json::{json, Value};
 use std::error::Error;
 use std::time::Instant;
@@ -33,6 +33,29 @@ impl GoogleConverter {
             max_tokens: config.max_tokens,
         })
     }
+
+    /// The key goes in a header: errors of the HTTP client print the address.
+    fn request(&self, content: &str) -> RequestBuilder {
+        let url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+            self.model
+        );
+
+        self.client
+            .post(url)
+            .header("x-goog-api-key", &self.api_key)
+            .json(&json!({
+                "contents": [{
+                    "parts": [{
+                        "text": inject_recipe(content)
+                    }]
+                }],
+                "generationConfig": {
+                    "temperature": self.temperature,
+                    "maxOutputTokens": self.max_tokens
+                }
+            }))
+    }
 }
 
 #[async_trait]
@@ -47,28 +70,7 @@ impl Converter for GoogleConverter {
     ) -> Result<ConversionResult, Box<dyn Error + Send + Sync>> {
         let start = Instant::now();
 
-        // Google Gemini API endpoint
-        let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-            self.model, self.api_key
-        );
-
-        let response = self
-            .client
-            .post(&url)
-            .json(&json!({
-                "contents": [{
-                    "parts": [{
-                        "text": inject_recipe(content)
-                    }]
-                }],
-                "generationConfig": {
-                    "temperature": self.temperature,
-                    "maxOutputTokens": self.max_tokens
-                }
-            }))
-            .send()
-            .await?;
+        let response = self.request(content).send().await?;
 
         let latency_ms = start.elapsed().as_millis() as u64;
 
@@ -146,5 +148,9 @@ mod tests {
 
         let converter = GoogleConverter::new(&config).unwrap();
         assert_eq!(converter.name(), "google");
+
+        let request = converter.request("Boil water.").build().unwrap();
+        assert!(!request.url().as_str().contains("test-key"));
+        assert_eq!(request.headers()["x-goog-api-key"], "test-key");
     }
 }
