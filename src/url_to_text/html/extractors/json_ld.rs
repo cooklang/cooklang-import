@@ -379,6 +379,7 @@ struct JsonLdRecipe {
     recipe_cuisine: Option<RecipeCuisine>,
     keywords: Option<Keywords>,
     author: Option<Author>,
+    #[serde(default, deserialize_with = "deserialize_nutrition")]
     nutrition: Option<NutritionInformation>,
 }
 
@@ -414,6 +415,41 @@ where
         }
         _ => Ok(None),
     }
+}
+
+/// Read one nutrition value. Strings are kept as written. A bare number is in
+/// schema.org's unit for that property, so the unit is added. Any other shape
+/// (null, list, object, bool) drops only that value.
+fn nutrition_value(value: Option<&Value>, unit: &str) -> Option<String> {
+    match value? {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(format!("{} {}", n, unit)),
+        _ => None,
+    }
+}
+
+/// Read `nutrition` leniently. Only an object is used; an empty list, null or
+/// any other shape is ignored so the rest of the recipe is still imported.
+fn deserialize_nutrition<'de, D>(deserializer: D) -> Result<Option<NutritionInformation>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value: Option<Value> = Option::deserialize(deserializer)?;
+    let Some(Value::Object(map)) = value else {
+        return Ok(None);
+    };
+    let field = |key: &str, unit: &str| nutrition_value(map.get(key), unit);
+    Ok(Some(NutritionInformation {
+        calories: field("calories", "kcal"),
+        fat_content: field("fatContent", "g"),
+        saturated_fat_content: field("saturatedFatContent", "g"),
+        carbohydrate_content: field("carbohydrateContent", "g"),
+        sugar_content: field("sugarContent", "g"),
+        protein_content: field("proteinContent", "g"),
+        fiber_content: field("fiberContent", "g"),
+        sodium_content: field("sodiumContent", "mg"),
+        serving_size: field("servingSize", "").map(|s| s.trim_end().to_string()),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -1370,5 +1406,71 @@ mod tests {
             "Should contain the text: {}",
             result
         );
+    }
+
+    // --- Issue #99: nutrition must never prevent a recipe from being imported ---
+
+    fn parse_recipe_with_nutrition(nutrition_json: &str) -> Recipe {
+        let json_ld = format!(
+            r#"{{
+            "@context": "https://schema.org",
+            "@type": "Recipe",
+            "name": "Soup",
+            "recipeIngredient": ["water", "salt"],
+            "recipeInstructions": "Boil the water and add salt.",
+            "nutrition": {nutrition_json}
+        }}"#
+        );
+        let html = create_html_document(&json_ld);
+        let context = ParsingContext {
+            url: "https://example.com/soup".to_string(),
+            document: Html::parse_document(&html),
+            texts: None,
+        };
+        JsonLdExtractor
+            .parse(&context)
+            .expect("nutrition must not prevent the recipe from being imported")
+    }
+
+    #[test]
+    fn test_numeric_nutrition_values_get_schema_org_units() {
+        let recipe = parse_recipe_with_nutrition(
+            r#"{"calories": 240, "fatContent": 9.5, "sodiumContent": 120, "servingSize": 2}"#,
+        );
+        let nutrition = recipe
+            .metadata
+            .get("nutrition")
+            .expect("nutrition metadata");
+        assert!(nutrition.contains("calories: 240 kcal"), "{nutrition}");
+        assert!(nutrition.contains("fat: 9.5 g"), "{nutrition}");
+        assert!(nutrition.contains("sodium: 120 mg"), "{nutrition}");
+        assert!(
+            nutrition.contains("serving size: 2\n") || nutrition.ends_with("serving size: 2"),
+            "{nutrition}"
+        );
+    }
+
+    #[test]
+    fn test_unreadable_nutrition_shapes_keep_the_recipe() {
+        for shape in ["[]", "null", "\"240 kcal\"", "5", "true"] {
+            let recipe = parse_recipe_with_nutrition(shape);
+            assert_eq!(recipe.name, "Soup", "shape {shape}");
+            assert!(!recipe.metadata.contains_key("nutrition"), "shape {shape}");
+        }
+    }
+
+    #[test]
+    fn test_unreadable_nutrition_field_drops_only_that_field() {
+        let recipe = parse_recipe_with_nutrition(
+            r#"{"calories": "240 kcal", "fatContent": null, "proteinContent": ["9 g"], "sugarContent": 3}"#,
+        );
+        let nutrition = recipe
+            .metadata
+            .get("nutrition")
+            .expect("nutrition metadata");
+        assert!(nutrition.contains("calories: 240 kcal"), "{nutrition}");
+        assert!(nutrition.contains("sugar: 3 g"), "{nutrition}");
+        assert!(!nutrition.contains("fat:"), "{nutrition}");
+        assert!(!nutrition.contains("protein:"), "{nutrition}");
     }
 }
