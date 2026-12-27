@@ -10,6 +10,34 @@ use std::convert::TryFrom;
 
 pub struct JsonLdExtractor;
 
+/// BBC Good Food publishes a recipe's salt, in grams, as `sodiumContent`
+/// written like "1.6 milligram of sodium". For that site and that wording,
+/// return the number so it can be written as salt in grams. Any other site
+/// or wording is left alone.
+fn bbc_salt_grams<'a>(url: &str, sodium: &'a str) -> Option<&'a str> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?;
+    let host = host_port.split(':').next()?.to_ascii_lowercase();
+    if host != "bbcgoodfood.com" && !host.ends_with(".bbcgoodfood.com") {
+        return None;
+    }
+    let text = sodium.trim();
+    let lower = text.to_ascii_lowercase();
+    let rest = lower
+        .strip_suffix("milligram of sodium")
+        .or_else(|| lower.strip_suffix("milligrams of sodium"))?;
+    let number = rest.trim();
+    if number.is_empty()
+        || !number.chars().all(|c| c.is_ascii_digit() || c == '.')
+        || number.matches('.').count() > 1
+        || !number.chars().any(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(&text[..number.len()])
+}
+
 impl JsonLdExtractor {
     fn convert_to_recipe(&self, json_ld_recipe: JsonLdRecipe, url: &str) -> Recipe {
         let recipe_name = json_ld_recipe.recipe_name();
@@ -163,7 +191,10 @@ impl JsonLdExtractor {
             }
             if let Some(sodium) = &nutrition.sodium_content {
                 if !sodium.is_empty() {
-                    nutrition_lines.push(format!("  sodium: {}", sodium));
+                    match bbc_salt_grams(url, sodium) {
+                        Some(grams) => nutrition_lines.push(format!("  salt: {grams} g")),
+                        None => nutrition_lines.push(format!("  sodium: {}", sodium)),
+                    }
                 }
             }
             if let Some(serving_size) = &nutrition.serving_size {
@@ -1017,6 +1048,54 @@ fn sanitize_json(json_str: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bbc_good_food_salt_in_grams_is_written_as_salt() {
+        let bbc = "https://www.bbcgoodfood.com/recipes/best-spaghetti-bolognese-recipe";
+        assert_eq!(bbc_salt_grams(bbc, "1.6 milligram of sodium"), Some("1.6"));
+        assert_eq!(bbc_salt_grams(bbc, "0.1 milligrams of sodium"), Some("0.1"));
+        assert_eq!(
+            bbc_salt_grams(
+                "https://bbcgoodfood.com/recipes/x",
+                " 1.03 Milligram of sodium "
+            ),
+            Some("1.03")
+        );
+    }
+
+    #[test]
+    fn bbc_recipe_metadata_writes_salt_instead_of_sodium() {
+        let json = r#"{"@type":"Recipe","name":"Bolognese","recipeIngredient":["beef"],"nutrition":{"@type":"NutritionInformation","sodiumContent":"1.6 milligram of sodium","calories":"500 kcal"}}"#;
+        let recipe: JsonLdRecipe = serde_json::from_str(json).unwrap();
+        let converted = JsonLdExtractor.convert_to_recipe(
+            recipe,
+            "https://www.bbcgoodfood.com/recipes/best-spaghetti-bolognese-recipe",
+        );
+        let nutrition = converted.metadata.get("nutrition").unwrap();
+        assert!(nutrition.contains("  salt: 1.6 g"), "{nutrition}");
+        assert!(!nutrition.contains("sodium"), "{nutrition}");
+    }
+
+    #[test]
+    fn other_sites_and_other_sodium_forms_are_left_alone() {
+        let bbc = "https://www.bbcgoodfood.com/recipes/x";
+        assert_eq!(
+            bbc_salt_grams("https://example.com/recipes/x", "1.6 milligram of sodium"),
+            None
+        );
+        assert_eq!(
+            bbc_salt_grams(
+                "https://bbcgoodfood.com.example.com/x",
+                "1.6 milligram of sodium"
+            ),
+            None
+        );
+        assert_eq!(bbc_salt_grams(bbc, "1.6 g"), None);
+        assert_eq!(bbc_salt_grams(bbc, "400 mg"), None);
+        assert_eq!(bbc_salt_grams(bbc, "milligram of sodium"), None);
+        assert_eq!(bbc_salt_grams(bbc, "1.2.3 milligram of sodium"), None);
+        assert_eq!(bbc_salt_grams("not a url", "1.6 milligram of sodium"), None);
+    }
+
     use super::*;
     use scraper::Html;
 
