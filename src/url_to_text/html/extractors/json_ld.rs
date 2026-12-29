@@ -699,111 +699,94 @@ fn clean_diet_value(diet: &str) -> String {
         .to_string()
 }
 
+/// Convert an ISO 8601 duration to human-readable text, e.g. `PT30M` to
+/// "30 minutes" and `P0DT1H30M0S` to "1 hour 30 minutes". Ranges like `PT15-20M`
+/// keep both ends. Any other text is returned as it is, without a leading `PT`.
 fn convert_duration(duration: &str) -> String {
-    // Convert ISO 8601 duration to human-readable format
-    // e.g., PT30M -> 30 minutes, PT1H30M -> 1 hour 30 minutes
-    // Also handle ranges like PT15-20M and seconds like PT5400.0S
-    if let Some(duration) = duration.strip_prefix("PT") {
-        let mut result = String::new();
+    let duration = duration.trim();
+    parse_duration(duration)
+        .unwrap_or_else(|| duration.strip_prefix("PT").unwrap_or(duration).to_string())
+}
 
-        // Handle hours
-        if let Some(h_pos) = duration.find('H') {
-            let hours: u32 = duration[..h_pos].parse().unwrap_or(0);
-            result.push_str(&format!(
-                "{} hour{}",
-                hours,
-                if hours == 1 { "" } else { "s" }
-            ));
+fn parse_duration(duration: &str) -> Option<String> {
+    let mut in_time = false;
+    let mut number = String::new();
+    let mut has_unit = false;
+    let mut has_number = false;
+    let mut has_days = false;
+    let mut seconds = 0.0;
+    let mut range = None;
+
+    let chars = duration.strip_prefix('P')?.chars();
+    for c in chars.filter(|c| !c.is_whitespace()) {
+        if c.is_ascii_digit() || c == '.' || c == '-' {
+            number.push(c);
+            continue;
+        }
+        if c == 'T' && !in_time && number.is_empty() {
+            in_time = true;
+            continue;
         }
 
-        // Handle minutes (including ranges)
-        if let Some(m_pos) = duration.find('M') {
-            let start = duration.find('H').map(|p| p + 1).unwrap_or(0);
-            let minutes_str = &duration[start..m_pos];
-
-            // Check if it's a range (e.g., "15-20")
-            if minutes_str.contains('-') {
-                // For ranges, just use the full range string
-                if !result.is_empty() {
-                    result.push(' ');
-                }
-                result.push_str(&format!("{minutes_str} minutes"));
-            } else if let Ok(minutes) = minutes_str.parse::<u32>() {
-                // Convert minutes > 60 to hours and minutes
-                if minutes >= 60 {
-                    let hours = minutes / 60;
-                    let remaining_minutes = minutes % 60;
-
-                    if !result.is_empty() {
-                        result.push(' ');
-                    }
-                    result.push_str(&format!(
-                        "{} hour{}",
-                        hours,
-                        if hours == 1 { "" } else { "s" }
-                    ));
-
-                    if remaining_minutes > 0 {
-                        result.push_str(&format!(
-                            " {} minute{}",
-                            remaining_minutes,
-                            if remaining_minutes == 1 { "" } else { "s" }
-                        ));
-                    }
-                } else {
-                    if !result.is_empty() {
-                        result.push(' ');
-                    }
-                    result.push_str(&format!(
-                        "{} minute{}",
-                        minutes,
-                        if minutes == 1 { "" } else { "s" }
-                    ));
-                }
+        let text = std::mem::take(&mut number);
+        let value = match text.parse::<f64>() {
+            Ok(value) if value >= 0.0 => value,
+            // Some sites leave the number out instead of writing a zero ("PTH5M")
+            Err(_) if in_time && text.is_empty() => 0.0,
+            // A range ("PT15-20M")
+            Err(_) if in_time && c == 'M' && text.find('-').is_some_and(|pos| pos > 0) => {
+                range = Some(format!("{text} minutes"));
+                0.0
             }
-        }
-
-        // Handle seconds (including decimal values like 5400.0S)
-        if let Some(s_pos) = duration.find('S') {
-            let start = duration.rfind(['H', 'M']).map(|p| p + 1).unwrap_or(0);
-            let seconds_str = &duration[start..s_pos];
-
-            if let Ok(seconds) = seconds_str.parse::<f64>() {
-                let total_minutes = (seconds / 60.0).round() as u32;
-                let hours = total_minutes / 60;
-                let minutes = total_minutes % 60;
-
-                result.clear(); // Clear any existing result
-
-                if hours > 0 {
-                    result.push_str(&format!(
-                        "{} hour{}",
-                        hours,
-                        if hours == 1 { "" } else { "s" }
-                    ));
-                }
-
-                if minutes > 0 {
-                    if !result.is_empty() {
-                        result.push(' ');
-                    }
-                    result.push_str(&format!(
-                        "{} minute{}",
-                        minutes,
-                        if minutes == 1 { "" } else { "s" }
-                    ));
-                }
+            _ if in_time && has_number => break,
+            _ => return None,
+        };
+        match (c, in_time) {
+            // Some sites write the days after the T ("PT0D4H45M")
+            ('D', _) => {
+                has_days = true;
+                seconds += value * 86400.0;
             }
+            ('H', true) => seconds += value * 3600.0,
+            ('M', true) => seconds += value * 60.0,
+            ('S', true) => seconds += value,
+            // Years and months have no fixed length, but a zero is common
+            ('Y' | 'M', false) if value == 0.0 => {}
+            // Text after the last unit is ignored ("PT10MIN")
+            _ if in_time && has_number => break,
+            _ => return None,
         }
-
-        if result.is_empty() {
-            duration.to_string()
-        } else {
-            result
-        }
-    } else {
-        duration.to_string()
+        has_unit = true;
+        has_number |= !text.is_empty();
     }
+    if !has_unit {
+        return None;
+    }
+
+    // Only a time below a minute is written in seconds
+    let seconds = seconds.round() as u64;
+    let (minutes, seconds) = if seconds < 60 {
+        (0, seconds)
+    } else {
+        (seconds / 60 + seconds % 60 / 30, 0)
+    };
+    let hours = minutes / 60;
+    let days = if has_days { hours / 24 } else { 0 };
+    let mut parts: Vec<String> = [
+        (days, "day"),
+        (hours - days * 24, "hour"),
+        (minutes % 60, "minute"),
+        (seconds, "second"),
+    ]
+    .iter()
+    .filter(|(value, _)| *value > 0)
+    .map(|(value, unit)| format!("{value} {unit}{}", if *value == 1 { "" } else { "s" }))
+    .collect();
+    parts.extend(range);
+    if parts.is_empty() {
+        parts.push("0 minutes".to_string());
+    }
+    Some(parts.join(" "))
 }
 
 fn is_recipe_type(value: &Value) -> bool {
@@ -1216,6 +1199,26 @@ mod tests {
         assert_eq!(convert_duration("PT150M"), "2 hours 30 minutes");
         assert_eq!(convert_duration("PT180M"), "3 hours");
         assert_eq!(convert_duration("PT65M"), "1 hour 5 minutes");
+        // Test parts that are zero
+        assert_eq!(convert_duration("PT0H45M"), "45 minutes");
+        assert_eq!(convert_duration("P0DT0H30M"), "30 minutes");
+        assert_eq!(convert_duration("P0Y0M0DT1H5M0S"), "1 hour 5 minutes");
+        assert_eq!(convert_duration("PT00H25M00S"), "25 minutes");
+        assert_eq!(convert_duration("PT0S"), "0 minutes");
+        // Test days, decimals and seconds
+        assert_eq!(convert_duration("P1DT0H15M"), "1 day 15 minutes");
+        assert_eq!(convert_duration("PT0D4H45M"), "4 hours 45 minutes");
+        assert_eq!(convert_duration("PT1.5H"), "1 hour 30 minutes");
+        assert_eq!(convert_duration("PT5M40S"), "6 minutes");
+        assert_eq!(convert_duration("PT20S"), "20 seconds");
+        // Test values that are not ISO 8601
+        assert_eq!(convert_duration("PTH5M"), "5 minutes");
+        assert_eq!(convert_duration("PT10MIN"), "10 minutes");
+        assert_eq!(convert_duration("PT1H15-20M"), "1 hour 15-20 minutes");
+        assert_eq!(convert_duration("PT20 min"), "20 min");
+        assert_eq!(convert_duration("PTundefinedM"), "undefinedM");
+        assert_eq!(convert_duration("P3M"), "P3M");
+        assert_eq!(convert_duration("35 minuti"), "35 minuti");
     }
 
     #[test]
