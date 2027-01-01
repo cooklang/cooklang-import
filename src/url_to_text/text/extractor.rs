@@ -37,7 +37,9 @@ pub const NO_RECIPE: &str = "No recipe found in the text";
 /// The message for a page that is a missing-page notice: the link is dead.
 pub const PAGE_NOT_FOUND: &str = "Page not found: the link leads to a missing-page notice";
 
-use crate::converters::openai_chat::{Generation, DEFAULT_MODEL};
+use crate::converters::openai_chat::{
+    chat_base, chat_model, chat_url, Generation, OPENAI_BASE_URL,
+};
 
 /// Upper bound on the text sent to the model.
 ///
@@ -259,9 +261,10 @@ async fn fetch_json(texts: String) -> Result<Value, Box<dyn Error + Send + Sync>
             { "role": "user", "content": texts }
         ]
     });
+    let base = chat_base(None, false)?;
     Generation {
-        model: DEFAULT_MODEL,
-        openai_host: true,
+        model: &chat_model(),
+        openai_host: base == OPENAI_BASE_URL,
         reasoning_effort: None,
         temperature: None,
         max_output_tokens: Some(MAX_OUTPUT_TOKENS),
@@ -269,7 +272,7 @@ async fn fetch_json(texts: String) -> Result<Value, Box<dyn Error + Send + Sync>
     .apply(&mut body);
 
     let response = Client::new()
-        .post("https://api.openai.com/v1/chat/completions")
+        .post(chat_url(&base))
         .header("Authorization", format!("Bearer {api_key}"))
         .json(&body)
         .send()

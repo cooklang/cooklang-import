@@ -14,6 +14,59 @@ pub(crate) const DEFAULT_MODEL: &str = "gpt-6-luna";
 
 pub(crate) const OPENAI_BASE_URL: &str = "https://api.openai.com";
 
+/// Keep an explicit config endpoint and key paired. In particular, a shell
+/// override must never silently redirect an application-supplied key.
+pub(crate) fn chat_base(config: Option<&str>, explicit_key: bool) -> Result<String, &'static str> {
+    let env;
+    let raw = match config {
+        Some(base) => base,
+        None => match std::env::var("OPENAI_BASE_URL") {
+            Err(std::env::VarError::NotPresent) => return Ok(OPENAI_BASE_URL.into()),
+            Err(_) => return Err("Invalid OPENAI_BASE_URL"),
+            Ok(value) => {
+                env = value;
+                &env
+            }
+        },
+    };
+    let url = reqwest::Url::parse(raw.trim()).map_err(|_| "Invalid OpenAI base URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("Expected an HTTP(S) OpenAI base URL without credentials, query or fragment");
+    }
+    let base = normalize_base(url.as_str());
+    if explicit_key && config.is_none() && base != OPENAI_BASE_URL {
+        return Err("Set base_url alongside the configured API key or use OPENAI_API_KEY instead");
+    }
+    Ok(base.to_owned())
+}
+
+// Existing config accepts a server root. SDK users commonly include /v1.
+pub(crate) fn normalize_base(url: &str) -> &str {
+    let trimmed = url.trim_end_matches('/');
+    trimmed
+        .strip_suffix("/v1")
+        .filter(|root| !root.ends_with('/'))
+        .unwrap_or(trimmed)
+}
+
+pub(crate) fn chat_url(base: &str) -> String {
+    format!("{base}/v1/chat/completions")
+}
+
+pub(crate) fn chat_model() -> String {
+    std::env::var("OPENAI_MODEL")
+        .ok()
+        .map(|model| model.trim().to_owned())
+        .filter(|model| !model.is_empty())
+        .unwrap_or_else(|| DEFAULT_MODEL.into())
+}
+
 /// Reasoning effort for the default model when none is configured. Converting a
 /// recipe is markup, not problem solving: with reasoning off the answer is as
 /// good and several times faster.

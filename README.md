@@ -52,6 +52,21 @@ export OPENAI_API_KEY="your-api-key-here"
 
 The tool works immediately with OpenAI's `gpt-6-luna` model. Set `OPENAI_MODEL` to use another one.
 
+For a Chat Completions server, set the endpoint, its own key and a supported model together.
+For example, in a subshell with a Deftrouter key already in the environment:
+
+```sh
+export OPENAI_BASE_URL=https://api.deftrouter.com/v1
+export OPENAI_API_KEY="${DEFTROUTER_API_KEY:?set the key for this endpoint}"
+export OPENAI_MODEL=gpt-6.3-astra
+```
+
+The server root and a base ending in `/v1/` both work. A path prefix is preserved.
+The title and text extraction helpers use these environment settings too and require
+JSON object responses. Only use a trusted endpoint, since it receives your key and recipe.
+An explicit converter `base_url` takes priority. If setting a key in code or TOML,
+set its base URL alongside it before using a custom environment endpoint.
+
 ## Usage
 
 ### URL to Cooklang

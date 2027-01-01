@@ -17,7 +17,9 @@ use std::error::Error;
 /// derived file names comfortably inside filesystem limits.
 pub const MAX_TITLE_CHARS: usize = 60;
 
-use crate::converters::openai_chat::{Generation, DEFAULT_MODEL};
+use crate::converters::openai_chat::{
+    chat_base, chat_model, chat_url, Generation, OPENAI_BASE_URL,
+};
 
 /// A title is at most 60 characters; the cap only stops a runaway answer.
 const MAX_OUTPUT_TOKENS: u32 = 200;
@@ -134,9 +136,10 @@ async fn generate_title(
             { "role": "user", "content": format!("{current_line}\n\nRecipe:\n{excerpt}") }
         ]
     });
+    let base = chat_base(None, false)?;
     Generation {
-        model: DEFAULT_MODEL,
-        openai_host: true,
+        model: &chat_model(),
+        openai_host: base == OPENAI_BASE_URL,
         reasoning_effort: None,
         temperature: None,
         max_output_tokens: Some(MAX_OUTPUT_TOKENS),
@@ -144,7 +147,7 @@ async fn generate_title(
     .apply(&mut body);
 
     let response = Client::new()
-        .post("https://api.openai.com/v1/chat/completions")
+        .post(chat_url(&base))
         .header("Authorization", format!("Bearer {api_key}"))
         .json(&body)
         .send()

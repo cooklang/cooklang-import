@@ -1,4 +1,6 @@
-use super::openai_chat::{is_prompt_flagged, Generation, DEFAULT_MODEL, OPENAI_BASE_URL};
+use super::openai_chat::{
+    chat_base, chat_model, chat_url, is_prompt_flagged, normalize_base, Generation, OPENAI_BASE_URL,
+};
 use super::{prompt_for_model, ConversionMetadata, ConversionResult, Converter, TokenUsage};
 use crate::config::ProviderConfig;
 use async_trait::async_trait;
@@ -36,10 +38,7 @@ impl OpenAiConverter {
             .or_else(|| std::env::var("OPENAI_API_KEY").ok())
             .ok_or("OPENAI_API_KEY not found in config or environment")?;
 
-        let base_url = config
-            .base_url
-            .clone()
-            .unwrap_or_else(|| OPENAI_BASE_URL.to_string());
+        let base_url = chat_base(config.base_url.as_deref(), config.api_key.is_some())?;
 
         Ok(OpenAiConverter {
             client: Client::new(),
@@ -55,18 +54,18 @@ impl OpenAiConverter {
 
     /// Create a new OpenAI converter from environment variables
     ///
-    /// Uses OPENAI_API_KEY, OPENAI_MODEL (defaults to gpt-6-luna) and
+    /// Uses OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL (defaults to gpt-6-luna) and
     /// OPENAI_REASONING_EFFORT (defaults to none) from environment
     pub fn from_env() -> Result<Self, Box<dyn Error>> {
         let api_key = std::env::var("OPENAI_API_KEY")
             .map_err(|_| "OPENAI_API_KEY environment variable not set")?;
 
-        let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.to_string());
+        let model = chat_model();
 
         Ok(OpenAiConverter {
             client: Client::new(),
             api_key,
-            base_url: OPENAI_BASE_URL.to_string(),
+            base_url: chat_base(None, false)?,
             model,
             temperature: 0.2,
             max_tokens: 4000,
@@ -79,7 +78,7 @@ impl OpenAiConverter {
         OpenAiConverter {
             client: Client::new(),
             api_key,
-            base_url,
+            base_url: normalize_base(&base_url).to_owned(),
             model,
             temperature: 0.2,
             max_tokens: 2000,
@@ -109,7 +108,7 @@ impl OpenAiConverter {
     async fn send(&self, body: &Value) -> Result<Value, Box<dyn Error + Send + Sync>> {
         let response = self
             .client
-            .post(format!("{}/v1/chat/completions", self.base_url))
+            .post(chat_url(&self.base_url))
             .header("Authorization", format!("Bearer {}", self.api_key))
             .header("Accept-Encoding", "identity")
             .json(body)
@@ -208,7 +207,31 @@ impl Converter for OpenAiConverter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::converters::openai_chat::DEFAULT_MODEL;
     use mockito::Server;
+
+    #[tokio::test]
+    async fn versioned_base_keeps_prefix_and_sends_one_request() {
+        let mut server = Server::new_async().await;
+        let mock = server
+            .mock("POST", "/gateway/v1/chat/completions")
+            .match_header("authorization", "Bearer fixture")
+            .match_body(mockito::Matcher::PartialJson(json!({
+                "model": "custom-chat", "max_tokens": 2000
+            })))
+            .with_body(r#"{"choices":[{"message":{"content":"Boil @water"}}]}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let converter = OpenAiConverter::with_base_url(
+            "fixture".into(),
+            format!("{}/gateway/v1/", server.url()),
+            "custom-chat".into(),
+        );
+        let result = converter.convert("水 🌱 boil water").await.unwrap();
+        assert!(result.content.contains("@water"));
+        mock.assert_async().await;
+    }
 
     #[tokio::test]
     async fn test_convert() {
